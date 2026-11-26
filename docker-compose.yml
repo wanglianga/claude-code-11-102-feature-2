@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ccdev
+      POSTGRES_PASSWORD: ccdev
+      POSTGRES_DB: blind_review
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ccdev -d blind_review"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://ccdev:ccdev@db:5432/blind_review
+      JWT_SECRET: compose-demo-secret-not-for-production
+      PASSWORD_PEPPER: compose-demo-pepper
+      CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
+      SEED_ON_STARTUP: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  # nginx serves the built SPA and proxies /api,/docs,/openapi.json → backend:8000
+  # (no host port needed for the backend from the browser's perspective, but
+  #  it is exposed on 8000 for direct Swagger UI access)
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
