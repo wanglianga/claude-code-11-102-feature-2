@@ -34,12 +34,21 @@ const GROUPS: { title: string; items: { username: string; role: string; label: s
     ],
   },
   {
+    title: '补正与保管（缺页补正）',
+    items: [
+      { username: 'custodian.he', role: 'CUSTODIAN', label: '保管员 何（调阅/归还）' },
+      { username: 'scanner.tang', role: 'SCANNER', label: '补扫操作员 唐（本单包页）' },
+      { username: 'suppreview.mo', role: 'SUPPLEMENT_REVIEWER', label: '补正复核员 莫（原图/新图）' },
+    ],
+  },
+  {
     title: '考生',
     items: [
       { username: 'candidate.demo', role: 'CANDIDATE', label: '考生样例（C-2026-0001）' },
       { username: 'candidate.half', role: 'CANDIDATE', label: '考生半分（C-2026-0002）' },
       { username: 'candidate.edge', role: 'CANDIDATE', label: '考生边缘（C-2026-0003）' },
       { username: 'candidate.three', role: 'CANDIDATE', label: '考生三点（C-2026-0004）' },
+      { username: 'candidate.page', role: 'CANDIDATE', label: '考生缺页（C-2026-0005）' },
     ],
   },
 ]

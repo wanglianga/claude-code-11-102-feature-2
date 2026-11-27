@@ -14,10 +14,11 @@ from ..constants import (
 from ..db import get_db
 from ..errors import conflict, forbidden, not_found
 from ..models import ReviewerQualification, Script, Submission, Task, User
-from ..schemas import DraftRequest, SubmitRequest
+from ..schemas import DraftRequest, RaiseCaseRequest, SubmitRequest
 from ..security import require_roles
 from ..services import dispatch as dispatch_service
 from ..services import review as review_service
+from ..services import supplement as supplement_service
 from ..services.common import rubric_points
 
 router = APIRouter(prefix="/api/reviewer", tags=["评阅人"])
@@ -65,6 +66,10 @@ def dashboard(
                 for key in covered
             )
             if qualified:
+                mat = supplement_service.material_view_for_task(db, task)
+                blocked_pages = sorted(
+                    {n for p in mat["points"] for n in (p["missing_pages"] + p["unconfirmed_pages"])}
+                )
                 eligible.append(
                     {
                         "task_id": task.id,
@@ -72,6 +77,8 @@ def dashboard(
                         "point_key": task.point_key,
                         "covered_points": covered,
                         "estimated_minutes": task.estimated_minutes,
+                        "material_status": "BLOCKED" if blocked_pages else "COMPLETE",
+                        "blocked_pages": blocked_pages,
                     }
                 )
         if eligible:
@@ -169,3 +176,35 @@ def peers(
     if submission is None:
         raise conflict("请先提交您的评分，双评完成前不可见对方意见", "PEER_HIDDEN")
     return {"points": review_service.peer_visibility(db, task)}
+
+
+@router.get("/tasks/{task_id}/material")
+def task_material(
+    task_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("REVIEWER")),
+) -> dict:
+    """Reviewer-safe material/evaluability status for this task's points."""
+    task = _task_or_404(db, task_id)
+    if task.reviewer_user_id != user.id:
+        raise forbidden("该任务不属于当前评阅人")
+    return supplement_service.material_view_for_task(db, task)
+
+
+@router.post("/tasks/{task_id}/supplement-cases")
+def raise_supplement_case(
+    task_id: int,
+    payload: RaiseCaseRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("REVIEWER")),
+) -> dict:
+    """Reviewer raises a missing-page correction case for the cited page(s)."""
+    task = _task_or_404(db, task_id)
+    return supplement_service.raise_case(
+        db,
+        actor=user,
+        task=task,
+        missing_page_nos=payload.missing_page_nos,
+        reason=payload.reason,
+        scope=payload.scope,
+    )

@@ -215,6 +215,45 @@ def _stamp_assignment(task: Task, actor_id: int) -> None:
     task.claimed_at = now
 
 
+def stamp_material_snapshot(db: Session, task: Task) -> None:
+    """Freeze the per-point material revision the task is opened under.
+
+    A later content change bumps the revision; a submission against the old
+    snapshot is rejected as STALE_MATERIAL so a reviewer holding an old page
+    cannot silently file it against the new material.
+    """
+    from .material import point_material_status
+
+    covered = list(task.covered_point_keys or []) if task.mode == MODE_WHOLE else [task.point_key]
+    snap = dict(task.material_snapshot or {})
+    for key in covered:
+        snap[key] = point_material_status(db, task.script_id, key)["material_revision"]
+    task.material_snapshot = snap
+
+
+def check_material_evaluable(db: Session, task: Task) -> None:
+    """A task whose point(s) cite a missing / unconfirmed page cannot be opened
+    for scoring until the supplement is confirmed."""
+    from .material import point_material_status
+
+    blocked: dict[str, dict] = {}
+    covered = list(task.covered_point_keys or []) if task.mode == MODE_WHOLE else [task.point_key]
+    for key in covered:
+        status = point_material_status(db, task.script_id, key)
+        if status["material_status"] != "COMPLETE":
+            blocked[key] = status
+    if blocked:
+        first = next(iter(blocked.values()))
+        raise precondition(
+            "该评阅任务引用的页面缺页或补扫未复核，评分点暂不可评；缺页不按空白答案计分",
+            first["block_reason"],
+            points={
+                k: {"missing_pages": v["missing_pages"], "unconfirmed_pages": v["unconfirmed_pages"]}
+                for k, v in blocked.items()
+            },
+        )
+
+
 def assign_task(db: Session, *, actor: User, task_id: int, reviewer_user_id: int) -> dict:
     task = db.get(Task, task_id)
     if task is None:
@@ -225,12 +264,14 @@ def assign_task(db: Session, *, actor: User, task_id: int, reviewer_user_id: int
     reviewer = db.get(User, reviewer_user_id)
     if reviewer is None or not reviewer.is_active or reviewer.role != ROLE_REVIEWER:
         raise bad_request("评阅人账号无效", "REVIEWER_INVALID")
+    check_material_evaluable(db, task)
     check_reviewer_eligibility(db, task, reviewer, script)
     check_person_conflict(db, task.plan_id, task, reviewer)
 
     task.reviewer_user_id = reviewer.id
     task.status = "CLAIMED"
     _stamp_assignment(task, actor.id)
+    stamp_material_snapshot(db, task)
     attach_coverage(db, task, reviewer)
     try:
         db.flush()
@@ -258,11 +299,13 @@ def claim_task(db: Session, *, actor: User, task_id: int) -> dict:
     if task.status != TASK_OPEN:
         raise conflict("该任务已被领取或已取消", "TASK_UNAVAILABLE")
     script = lock_script(db, task.script_id)
+    check_material_evaluable(db, task)
     check_reviewer_eligibility(db, task, actor, script)
     check_person_conflict(db, task.plan_id, task, actor)
     task.reviewer_user_id = actor.id
     task.status = "CLAIMED"
     task.claimed_at = datetime.now(timezone.utc)
+    stamp_material_snapshot(db, task)
     attach_coverage(db, task, actor)
     try:
         db.flush()

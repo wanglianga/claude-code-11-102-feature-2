@@ -74,6 +74,11 @@ def world(app_client, login):
     }
     experts = {"wu": login("expert.wu"), "qian": login("expert.qian")}
     candidates = {"demo": login("candidate.demo"), "half": login("candidate.half")}
+    staff = {
+        "custodian": login("custodian.he"),
+        "scanner": login("scanner.tang"),
+        "supp_reviewer": login("suppreview.mo"),
+    }
     scripts = {row["script_ref"].split()[-1]: row["script_id"] for row in client.get("/api/dispatcher/scripts", headers=dispatcher).json()}
     reviewer_ids = {row["user_id"]: row for row in client.get("/api/dispatcher/reviewers", headers=dispatcher).json()}
     reviewer_user_ids = {
@@ -98,6 +103,7 @@ def world(app_client, login):
         "experts": experts,
         "expert_ids": expert_ids,
         "candidates": candidates,
+        "staff": staff,
         "scripts": scripts,
         "login": login,
     }

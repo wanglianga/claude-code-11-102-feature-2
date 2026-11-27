@@ -10,6 +10,9 @@ import { ReviewTaskPage } from './pages/ReviewTask'
 import { AdjudicatePage, AdjudicateDetailPage } from './pages/Adjudicate'
 import { PublishPage } from './pages/Publish'
 import { ResultsPage } from './pages/Results'
+import { CustodianPage } from './pages/Custodian'
+import { ScannerPage } from './pages/Scanner'
+import { SupplementReviewPage } from './pages/SupplementReview'
 
 function Guard({ role, children }: { role: string; children: React.ReactNode }) {
   const { user, loading } = useAuth()
@@ -28,6 +31,9 @@ function Landing() {
     ADJUDICATOR: '/adjudicate',
     PUBLICATION_REVIEWER: '/publish',
     CANDIDATE: '/results',
+    CUSTODIAN: '/custody',
+    SCANNER: '/scan',
+    SUPPLEMENT_REVIEWER: '/supplement',
   }
   return <Navigate to={map[user.role] ?? '/login'} replace />
 }
@@ -49,6 +55,9 @@ export default function App() {
             <Route path="/adjudicate/:disputeId" element={<Guard role="ADJUDICATOR"><AdjudicateDetailPage /></Guard>} />
             <Route path="/publish" element={<Guard role="PUBLICATION_REVIEWER"><PublishPage /></Guard>} />
             <Route path="/results" element={<Guard role="CANDIDATE"><ResultsPage /></Guard>} />
+            <Route path="/custody" element={<Guard role="CUSTODIAN"><CustodianPage /></Guard>} />
+            <Route path="/scan" element={<Guard role="SCANNER"><ScannerPage /></Guard>} />
+            <Route path="/supplement" element={<Guard role="SUPPLEMENT_REVIEWER"><SupplementReviewPage /></Guard>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>

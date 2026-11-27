@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..constants import (
     CAPABILITY_REVIEW,
+    MATERIAL_COMPLETE,
     MODE_WHOLE,
     REVIEWER_ANON_LABELS,
     SUBMISSION_VALID,
@@ -36,6 +37,7 @@ from .common import (
     lock_script,
     point_by_key,
 )
+from .material import point_material_status
 from .resolution import valid_submissions
 
 
@@ -72,13 +74,69 @@ def _point_spec(script: Script, key: str):
     return p
 
 
+def _assert_material_complete(db: Session, script: Script, keys: list[str]) -> None:
+    """Refuse to score a point whose cited pages are missing / unconfirmed."""
+    from .material import point_material_status
+
+    blocked = {}
+    for key in keys:
+        status = point_material_status(db, script.id, key)
+        if status["material_status"] != MATERIAL_COMPLETE:
+            blocked[key] = status
+    if blocked:
+        first = next(iter(blocked.values()))
+        raise precondition(
+            "评分材料缺页或补扫尚未复核，相关评分点暂不可评；缺页不得按空白答案计分",
+            first["block_reason"],
+            points={
+                k: {"missing_pages": v["missing_pages"], "unconfirmed_pages": v["unconfirmed_pages"]}
+                for k, v in blocked.items()
+            },
+        )
+
+
+def _assert_fresh_snapshot(db: Session, task: Task, script: Script) -> None:
+    """Reject a submission filed against a materials snapshot that has changed."""
+    from .material import point_material_status
+
+    snap = task.material_snapshot or {}
+    if not snap:
+        return
+    stale = {}
+    for key in task_points(task):
+        current = point_material_status(db, script.id, key)["material_revision"]
+        if key in snap and int(snap[key]) != int(current):
+            stale[key] = {"task_snapshot": snap[key], "current": current}
+    if stale:
+        raise conflict(
+            "评分材料在您打开任务后已变更（补正后新内容），请重新打开任务后再评",
+            "STALE_MATERIAL",
+            points=stale,
+        )
+
+
 def task_view(db: Session, task: Task, *, reveal: bool = False) -> dict:
     """Anonymous review view: only this task's material scope and rubric slice."""
+    from .material import package_for_script, point_material
+
     script = task.script
     points = task_points(task)
+    package = package_for_script(db, script.id)
     items = []
     for key in points:
         p = _point_spec(script, key)
+        # Prefer the frozen point material (page-scoped) when a package exists;
+        # fall back to the curated excerpt for text-only legacy scripts.
+        excerpt = None
+        page_refs: list[int] = []
+        if package is not None:
+            mat = point_material(db, package.id, key)
+            if mat is not None:
+                excerpt = mat.excerpt
+                page_refs = list(mat.page_refs or [])
+        if excerpt is None:
+            excerpt = (script.answer_excerpts or {}).get(p.point_key) or script.answer_text
+        mat_status = point_material_status(db, script.id, key)
         items.append(
             {
                 "point_key": p.point_key,
@@ -86,7 +144,12 @@ def task_view(db: Session, task: Task, *, reveal: bool = False) -> dict:
                 "criteria": p.criteria,
                 "max_score": fmt_decimal(p.max_score),
                 "step": fmt_decimal(p.step),
-                "excerpt": (script.answer_excerpts or {}).get(p.point_key) or script.answer_text,
+                "excerpt": excerpt,
+                "page_refs": page_refs or mat_status["page_refs"],
+                "material_status": mat_status["material_status"],
+                "block_reason": mat_status["block_reason"],
+                "missing_pages": mat_status["missing_pages"],
+                "unconfirmed_pages": mat_status["unconfirmed_pages"],
             }
         )
     draft = task.draft_items or []
@@ -99,6 +162,7 @@ def task_view(db: Session, task: Task, *, reveal: bool = False) -> dict:
         "script_ref": f"匿名卷 {script.script_code}",
         "mode": task.mode,
         "estimated_minutes": task.estimated_minutes,
+        "is_rereview": bool(task.is_rereview),
         "items": items,
         "draft_items": draft,
         "submitted": own_submission is not None,
@@ -227,6 +291,10 @@ def submit_task(db: Session, *, actor: User, task_id: int, payload: SubmitReques
         raise conflict("当前任务状态不允许提交", "TASK_NOT_SUBMITTABLE", status=task.status)
     script = lock_script(db, task.script_id)  # serialise submissions per script
     _revalidate_qualification(db, task, script, actor)
+    # Material gate: a missing / unconfirmed page blocks the affected point, and
+    # a submission filed against an older material snapshot is refused outright.
+    _assert_material_complete(db, script, task_points(task))
+    _assert_fresh_snapshot(db, task, script)
     validated = _validate_items(db, script, task, payload.items, partial=False)
 
     # submit payload may be a superset? no — validated guaranteed every covered point.

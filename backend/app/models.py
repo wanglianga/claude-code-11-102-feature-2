@@ -139,6 +139,9 @@ class Script(Base):
     answer_excerpts: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="REVIEWING")
     score_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Bumped whenever accepted page content changes (new page / new content).
+    # Reviewers who opened a task under an older snapshot must re-open it.
+    material_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     subject: Mapped[Subject] = relationship()
@@ -223,6 +226,12 @@ class Task(Base):
     cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
     cancel_reason: Mapped[str | None] = mapped_column(String(300))
     replaces_task_id: Mapped[int | None] = mapped_column(ForeignKey("review.tasks.id"))
+    # Materials basis (per covered point -> point material revision) the task was
+    # opened under.  A submission against a changed point is STALE_MATERIAL.
+    material_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # True when this task is the fresh re-review raised after new page content
+    # was confirmed for one of its points (replaces the original task).
+    is_rereview: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     script: Mapped[Script] = relationship(foreign_keys=[script_id])
@@ -401,5 +410,254 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(80), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(60), nullable=False)
     entity_id: Mapped[int | None] = mapped_column(Integer)
+    detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# ---------------------------------------------------------------------------
+# Physical package, pages, point material ranges and custody chain
+# ---------------------------------------------------------------------------
+class ScriptPackage(Base):
+    """The physical paper bundle a script was scanned from.
+
+    ``barcode`` is the exam-stock barcode printed on the bundle; it is NOT a
+    unique key on the script because two bundles can share a barcode (a known
+    failure mode).  Identity is established by package_no + volume_no + seal.
+    """
+
+    __tablename__ = "script_packages"
+    __table_args__ = (
+        Index("ix_package_barcode", "barcode"),
+        {"schema": "review"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    script_id: Mapped[int] = mapped_column(ForeignKey("review.scripts.id"), nullable=False)
+    barcode: Mapped[str] = mapped_column(String(80), nullable=False)
+    volume_no: Mapped[str] = mapped_column(String(80), nullable=False)
+    current_seal_no: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    pages: Mapped[list["PackagePage"]] = relationship(back_populates="package", order_by="PackagePage.physical_page_no")
+
+
+class PackagePage(Base):
+    """One physical page of the paper bundle.
+
+    ``physical_page_no`` is the absolute page number inside the physical bundle
+    (1..page_count).  It may differ from the ``sequence_no`` of an accepted
+    image if a page was re-sequenced; the physical number is what the paper
+    ledger and the point-page ranges reference.
+    """
+
+    __tablename__ = "package_pages"
+    __table_args__ = (
+        UniqueConstraint("package_id", "physical_page_no", name="uq_package_page_no"),
+        {"schema": "review"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    package_id: Mapped[int] = mapped_column(ForeignKey("review.script_packages.id"), nullable=False)
+    physical_page_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="MISSING")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    package: Mapped[ScriptPackage] = relationship(back_populates="pages")
+    images: Mapped[list["PageImage"]] = relationship(back_populates="page", order_by="PageImage.id")
+
+
+class PageImage(Base):
+    """A scanned image attached to a physical page.
+
+    Images are append-only: a new scan never deletes prior images (the original
+    accepted scan of *other* pages and the superseded scan of the *same* page
+    are both retained).  Only one image per page may be ACCEPTED at a time.
+    """
+
+    __tablename__ = "page_images"
+    __table_args__ = {"schema": "review"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("review.package_pages.id"), nullable=False)
+    scan_image_ref: Mapped[str] = mapped_column(String(120), nullable=False)
+    scan_barcode: Mapped[str | None] = mapped_column(String(80))
+    volume_no: Mapped[str | None] = mapped_column(String(80))
+    content_hash: Mapped[str] = mapped_column(String(80), nullable=False)
+    content_excerpt: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="QUARANTINED")
+    sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    case_id: Mapped[int | None] = mapped_column(ForeignKey("review.supplement_cases.id"))
+    scanned_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    page: Mapped[PackagePage] = relationship(back_populates="images")
+
+
+class PointPageRange(Base):
+    """The page range a scoring point's material cites, per package.
+
+    This is the evidence that lets a reviewer know which physical pages a point
+    depends on — e.g. P2 spans pages 2..3, so a missing page 2 blocks P2.
+    """
+
+    __tablename__ = "point_page_ranges"
+    __table_args__ = (
+        UniqueConstraint("package_id", "point_key", name="uq_package_point_range"),
+        {"schema": "review"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    package_id: Mapped[int] = mapped_column(ForeignKey("review.script_packages.id"), nullable=False)
+    point_key: Mapped[str] = mapped_column(String(20), nullable=False)
+    start_page: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_page: Mapped[int] = mapped_column(Integer, nullable=False)
+    requires_continuity: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PointMaterial(Base):
+    """Frozen, reviewer-safe material for a point once its pages are complete.
+
+    Text is a neutral transcription neutralisation-free excerpt (no candidate
+    identity) so reviewers/supplement reviewers never need to see raw scans of
+    unrelated pages.  ``page_refs`` lists the exact pages a point cites.
+    """
+
+    __tablename__ = "point_materials"
+    __table_args__ = (
+        UniqueConstraint("package_id", "point_key", name="uq_package_point_material"),
+        {"schema": "review"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    package_id: Mapped[int] = mapped_column(ForeignKey("review.script_packages.id"), nullable=False)
+    point_key: Mapped[str] = mapped_column(String(20), nullable=False)
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False)
+    page_refs: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class SupplementCase(Base):
+    """A missing-page correction case raised against one script package."""
+
+    __tablename__ = "supplement_cases"
+    __table_args__ = {"schema": "review"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    script_id: Mapped[int] = mapped_column(ForeignKey("review.scripts.id"), nullable=False)
+    package_id: Mapped[int] = mapped_column(ForeignKey("review.script_packages.id"), nullable=False)
+    scope: Mapped[str] = mapped_column(String(20), nullable=False, default="TARGETED")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="OPEN")
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    missing_page_nos: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    affected_point_keys: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    opened_by: Mapped[int] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    closed_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    close_note: Mapped[str | None] = mapped_column(Text)
+
+
+class RetrievalWorkOrder(Base):
+    """Paper custody order: the chain that pulls the bundle from the vault,
+    opens it, hands the paper to the scanner, and returns + reseals it.
+
+    ``lineage`` snapshots what the custodian believed the bundle contained at
+    retrieval time (page count, previous seal, barcode) so a wrong-volume or
+    same-barcode mix-up is detectable rather than silently trusted.
+    """
+
+    __tablename__ = "retrieval_work_orders"
+    __table_args__ = {"schema": "review"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("review.supplement_cases.id"), nullable=False)
+    package_id: Mapped[int] = mapped_column(ForeignKey("review.script_packages.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="REQUESTED")
+
+    # Package identity the order is *for* (lineage); copied at raise time.
+    barcode: Mapped[str] = mapped_column(String(80), nullable=False)
+    volume_no: Mapped[str] = mapped_column(String(80), nullable=False)
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    prior_seal_no: Mapped[str | None] = mapped_column(String(80))
+    reissued_seal_no: Mapped[str | None] = mapped_column(String(80))
+
+    # The physical package the custodian actually retrieved (after checking).
+    retrieved_barcode: Mapped[str | None] = mapped_column(String(80))
+    retrieved_volume_no: Mapped[str | None] = mapped_column(String(80))
+    retrieved_seal_no: Mapped[str | None] = mapped_column(String(80))
+    retrieved_page_count: Mapped[int | None] = mapped_column(Integer)
+
+    # Digital / paper completion are tracked separately and must each be cleared.
+    pages_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paper_returned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sealed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    cap_granted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cap_granted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # The one scanner this order's package access is issued to.
+    scanner_user_id: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+
+    requested_by: Mapped[int] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    retrieved_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    opened_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    returned_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    sealed_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+
+
+class PageConfirmation(Base):
+    """The supplement reviewer's decision on one re-scanned image."""
+
+    __tablename__ = "page_confirmations"
+    __table_args__ = {"schema": "review"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("review.supplement_cases.id"), nullable=False)
+    page_id: Mapped[int] = mapped_column(ForeignKey("review.package_pages.id"), nullable=False)
+    image_id: Mapped[int] = mapped_column(ForeignKey("review.page_images.id"), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(30), nullable=False)
+    link_outcome: Mapped[str] = mapped_column(String(30), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    affects_points: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    confirmed_by: Mapped[int] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CustodyAnomaly(Base):
+    """A paper-custody discrepancy the custodian must resolve (seal / count)."""
+
+    __tablename__ = "custody_anomalies"
+    __table_args__ = {"schema": "review"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    work_order_id: Mapped[int] = mapped_column(ForeignKey("review.retrieval_work_orders.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
+    raised_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    raised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+
+
+class CustodyEvent(Base):
+    """Append-only custody log (who moved/opened/returned what, and when)."""
+
+    __tablename__ = "custody_events"
+    __table_args__ = {"schema": "review"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    work_order_id: Mapped[int] = mapped_column(ForeignKey("review.retrieval_work_orders.id"), nullable=False)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("identity.users.id"))
+    place: Mapped[str | None] = mapped_column(String(120))
     detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

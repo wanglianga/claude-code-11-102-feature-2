@@ -41,6 +41,12 @@ export interface PointState {
   mean_exact: string | null
   effective_score: string | null
   dispute_id: number | null
+  material_status?: 'COMPLETE' | 'BLOCKED'
+  block_reason?: string | null
+  page_refs?: number[]
+  missing_pages?: number[]
+  unconfirmed_pages?: number[]
+  material_revision?: number
 }
 
 export interface TaskSummary {
@@ -131,6 +137,11 @@ export interface DisputeRow {
 
 export interface ReviewItemView extends PointSpec {
   excerpt: string
+  page_refs?: number[]
+  material_status?: 'COMPLETE' | 'BLOCKED'
+  block_reason?: string | null
+  missing_pages?: number[]
+  unconfirmed_pages?: number[]
 }
 
 export interface TaskView {
@@ -139,6 +150,7 @@ export interface TaskView {
   script_ref: string
   mode: string
   estimated_minutes: number
+  is_rereview?: boolean
   items: ReviewItemView[]
   draft_items: { point_key: string; score: string | null; comment: string }[]
   submitted: boolean
@@ -178,4 +190,165 @@ export interface Preview {
   snapshot_hash?: string
   unresolved?: string[]
   message?: string
+}
+
+// ---------------------------------------------------------------------------
+// Missing-page supplement & custody
+// ---------------------------------------------------------------------------
+export interface MaterialPointStatus {
+  point_key: string
+  material_status: 'COMPLETE' | 'BLOCKED'
+  block_reason: string | null
+  page_refs: number[]
+  missing_pages: number[]
+  unconfirmed_pages: number[]
+  start_page?: number | null
+  end_page?: number | null
+  requires_continuity?: boolean
+}
+
+export interface TaskMaterialView {
+  points: MaterialPointStatus[]
+  open_cases: {
+    case_id: number
+    status: string
+    scope: string
+    missing_page_nos: number[]
+    affected_point_keys: string[]
+    opened_at: string | null
+  }[]
+}
+
+export interface PageImageDetail {
+  image_id: number
+  scan_image_ref: string
+  scan_barcode: string | null
+  volume_no: string | null
+  content_hash: string
+  content_excerpt: string | null
+  status: string
+  sequence_no: number
+  scanned_at: string | null
+}
+
+export interface CasePage {
+  page_id: number
+  physical_page_no: number
+  status: string
+  accepted_image: PageImageDetail | null
+  quarantined_image: PageImageDetail | null
+}
+
+export interface CustodyEvent {
+  event_id: number
+  action: string
+  actor_user_id: number | null
+  place: string | null
+  detail: Record<string, unknown>
+  created_at: string | null
+}
+
+export interface CustodyAnomaly {
+  anomaly_id: number
+  kind: string
+  detail: Record<string, unknown>
+  status: string
+  raised_at: string | null
+  resolved_at: string | null
+  resolution_note: string | null
+}
+
+export interface WorkOrder {
+  work_order_id: number
+  case_id: number
+  package_id: number
+  status: string
+  scope: string | null
+  barcode: string
+  package_barcode: string | null
+  volume_no: string
+  package_volume_no: string | null
+  page_count: number
+  prior_seal_no: string | null
+  reissued_seal_no: string | null
+  retrieved_barcode: string | null
+  retrieved_volume_no: string | null
+  retrieved_seal_no: string | null
+  retrieved_page_count: number | null
+  pages_confirmed: boolean
+  paper_returned: boolean
+  sealed: boolean
+  cap_granted: boolean
+  scanner_user_id: number | null
+  scanner_name: string | null
+  missing_page_nos: number[]
+  events: CustodyEvent[]
+  anomalies: CustodyAnomaly[]
+}
+
+export interface ConfirmationRow {
+  confirmation_id: number
+  page_id: number
+  image_id: number
+  outcome: string
+  link_outcome: string
+  reason: string
+  affects_points: string[]
+  confirmed_by: number
+  created_at: string | null
+}
+
+export interface SupplementCase {
+  case_id: number
+  script_id: number
+  script_code: string | null
+  package_id: number
+  package_no: number | null
+  barcode: string | null
+  volume_no: string | null
+  current_seal_no: string | null
+  scope: string
+  status: string
+  reason: string
+  missing_page_nos: number[]
+  affected_point_keys: string[]
+  opened_at: string | null
+  closed_at: string | null
+  close_note: string | null
+  pages: CasePage[]
+  work_order: WorkOrder | null
+  confirmations: ConfirmationRow[]
+  anomalies: CustodyAnomaly[]
+}
+
+export interface PendingScan {
+  image_id: number
+  case_id: number | null
+  package_id: number
+  package_barcode: string | null
+  package_volume_no: string | null
+  physical_page_no: number
+  scope: string | null
+  original_image: PageImageDetail | null
+  new_image: PageImageDetail | null
+  cited_by_points: string[]
+  adjacent_pages: {
+    physical_page_no: number
+    status: string
+    scan_image_ref: string | null
+    content_excerpt: string | null
+    sequence_no: number | null
+  }[]
+}
+
+export interface ScannerAssignment {
+  work_order_id: number
+  case_id: number
+  package_id: number
+  package_barcode: string | null
+  package_volume_no: string | null
+  scope: string | null
+  status: string
+  allowed_pages: number[]
+  pages: CasePage[]
 }

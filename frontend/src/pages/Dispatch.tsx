@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, errMessage } from '../api'
-import { AppShell, Badge, Card, Loading, PageHead, PointBadge, pointLabel, useApiData } from '../components'
+import { AppShell, Badge, Card, Loading, MaterialBadge, PageHead, PointBadge, pointLabel, useApiData } from '../components'
 import { useToast } from '../ui'
 import type { Estimate, ReviewerOption, ScriptDetail, ScriptRow } from '../types'
 
@@ -189,6 +189,7 @@ function ScriptPanel({ scriptId }: { scriptId: number }) {
                 <th className="num">上限</th>
                 <th className="num">步长</th>
                 <th className="num">预计分钟</th>
+                <th>材料依据</th>
                 <th>当前状态</th>
               </tr>
             </thead>
@@ -200,6 +201,12 @@ function ScriptPanel({ scriptId }: { scriptId: number }) {
                   <td className="num">{p.max_score}</td>
                   <td className="num">{p.step}</td>
                   <td className="num">{p.estimated_minutes ?? '—'}</td>
+                  <td>
+                    <MaterialBadge materialStatus={p.material_status} missingPages={p.missing_pages} unconfirmedPages={p.unconfirmed_pages} />
+                    {p.page_refs && p.page_refs.length > 0 && (
+                      <div className="small muted">引用页 第 {p.page_refs.join('、')} 页</div>
+                    )}
+                  </td>
                   <td><PointBadge status={p.status} label={pointLabel(p.status)} /></td>
                 </tr>
               ))}

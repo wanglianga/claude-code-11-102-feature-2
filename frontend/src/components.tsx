@@ -13,6 +13,24 @@ export function PointBadge({ status, label }: { status: string; label?: string }
   return <Badge tone={tone}>{label ?? pointLabel(status)}</Badge>
 }
 
+export function MaterialBadge({
+  materialStatus,
+  missingPages,
+  unconfirmedPages,
+}: {
+  materialStatus?: 'COMPLETE' | 'BLOCKED'
+  missingPages?: number[]
+  unconfirmedPages?: number[]
+}) {
+  if (!materialStatus || materialStatus === 'COMPLETE') {
+    return <Badge tone="green">材料齐备</Badge>
+  }
+  if (unconfirmedPages && unconfirmedPages.length > 0) {
+    return <Badge tone="amber">补扫待复核：第 {unconfirmedPages.join('、')} 页</Badge>
+  }
+  return <Badge tone="red">缺页：第 {(missingPages ?? []).join('、')} 页</Badge>
+}
+
 export function pointTone(status: string): string {
   switch (status) {
     case 'MEAN_RESOLVED':
@@ -27,6 +45,7 @@ export function pointTone(status: string): string {
     case 'NO_TASK':
     case 'INCOMPLETE':
     case 'CANCELLED':
+    case 'MATERIAL_BLOCKED':
       return 'red'
     case 'ONE_SUBMISSION':
     case 'DRAFT':
@@ -58,12 +77,12 @@ export function pointLabel(status: string): string {
     ASSIGNED: '裁定中',
     STALE: '已失效',
     SUPERSEDED: '被新分歧取代',
+    MATERIAL_BLOCKED: '材料缺页/未确认，不可评',
   }
   return map[status] ?? status
 }
 
-export function Card({ title, hint, actions, children, tight }: { title?: ReactNode; hint?: ReactNode; actions?: ReactNode; children: ReactNode; tight?: boolean }) {
-  return (
+export function Card({ title, hint, actions, children, tight }: { title?: ReactNode; hint?: ReactNode; actions?: ReactNode; children: ReactNode; tight?: boolean }) {  return (
     <section className="card">
       {(title || actions) && (
         <header className="card-head">
@@ -117,6 +136,15 @@ const NAV: Record<string, { to: string; label: string }[]> = {
   CANDIDATE: [
     { to: '/results', label: '我的成绩' },
   ],
+  CUSTODIAN: [
+    { to: '/custody', label: '纸卷调阅与归还' },
+  ],
+  SCANNER: [
+    { to: '/scan', label: '补扫任务' },
+  ],
+  SUPPLEMENT_REVIEWER: [
+    { to: '/supplement', label: '补扫复核比对' },
+  ],
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -125,6 +153,9 @@ const ROLE_LABEL: Record<string, string> = {
   ADJUDICATOR: '裁定专家',
   PUBLICATION_REVIEWER: '发布复核员',
   CANDIDATE: '考生',
+  CUSTODIAN: '保管员',
+  SCANNER: '补扫操作员',
+  SUPPLEMENT_REVIEWER: '补正复核员',
 }
 
 export function AppShell({ children, active }: { children: ReactNode; active?: string }) {

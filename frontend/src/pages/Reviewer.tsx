@@ -21,7 +21,15 @@ interface OpenScript {
   script_id: number
   script_ref: string
   point_estimates: Record<string, number>
-  tasks: { task_id: number; slot: string; point_key: string | null; covered_points: string[]; estimated_minutes: number }[]
+  tasks: {
+    task_id: number
+    slot: string
+    point_key: string | null
+    covered_points: string[]
+    estimated_minutes: number
+    material_status?: 'COMPLETE' | 'BLOCKED'
+    blocked_pages?: number[]
+  }[]
 }
 
 interface Dashboard {
@@ -82,11 +90,19 @@ export function ReviewerPage() {
                           ) : (
                             <Badge tone="cyan">整卷（{t.covered_points.join('、')}）</Badge>
                           )}
+                          {t.material_status === 'BLOCKED' && (
+                            <Badge tone="red"> 缺页 第 {(t.blocked_pages ?? []).join('、')} 页</Badge>
+                          )}
                         </td>
                         <td className="num">{t.estimated_minutes}</td>
                         <td style={{ textAlign: 'right' }}>
-                          <button className="btn small primary" disabled={busy} onClick={() => claim(t.task_id)}>
-                            领取
+                          <button
+                            className="btn small primary"
+                            disabled={busy || t.material_status === 'BLOCKED'}
+                            title={t.material_status === 'BLOCKED' ? '材料缺页/未确认，暂不可领取评分' : undefined}
+                            onClick={() => claim(t.task_id)}
+                          >
+                            {t.material_status === 'BLOCKED' ? '材料缺页' : '领取'}
                           </button>
                         </td>
                       </tr>

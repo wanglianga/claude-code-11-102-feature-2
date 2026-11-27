@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "盲评协作平台 API",
-    "description": "供派发员、评阅人、裁定专家与发布复核员使用的盲评协作平台。\n\n**核心规则**\n- 每份答卷的每个评分点独立双评；双评提交前双方互不可见分数与意见。\n- 两个有效独立评分差值 ≤ 阈值取精确均值；超过阈值由未参与该点评阅的第三人裁定，裁定须在该点范围内并写明理由。\n- 未齐双评或未结裁定不得发布；缺评分不按 0 补足。\n- 发布精度为整数分：先累加各点精确得分，再对非负总分做一次十进制四舍五入（小数部分 <0.5 舍、≥0.5 进 1）。\n- 原始评阅意见与精确分保留，不被最终总分覆盖；考生仅可查询本人已批准成绩与解释。\n\n演示账号见 `GET /api/meta/accounts`（口令 Passw0rd!，仅隔离开发环境）。",
+    "description": "供派发员、评阅人、裁定专家与发布复核员使用的盲评协作平台。考生身份与答题内容分开保管；双评提交前双方互不可见；每点取得两个有效独立评分后按差值阈值决定取均值或转第三人裁定；发布时先累加各点精确得分，再对非负总分做一次四舍五入。",
     "version": "1.0.0"
   },
   "paths": {
@@ -1263,6 +1263,116 @@
         }
       }
     },
+    "/api/reviewer/tasks/{task_id}/material": {
+      "get": {
+        "tags": [
+          "评阅人"
+        ],
+        "summary": "Task Material",
+        "description": "Reviewer-safe material/evaluability status for this task's points.",
+        "operationId": "task_material_api_reviewer_tasks__task_id__material_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Task Material Api Reviewer Tasks  Task Id  Material Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reviewer/tasks/{task_id}/supplement-cases": {
+      "post": {
+        "tags": [
+          "评阅人"
+        ],
+        "summary": "Raise Supplement Case",
+        "description": "Reviewer raises a missing-page correction case for the cited page(s).",
+        "operationId": "raise_supplement_case_api_reviewer_tasks__task_id__supplement_cases_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RaiseCaseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Raise Supplement Case Api Reviewer Tasks  Task Id  Supplement Cases Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/adjudicator/queue": {
       "get": {
         "tags": [
@@ -1593,6 +1703,768 @@
           }
         ]
       }
+    },
+    "/api/custodian/scanners": {
+      "get": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Scanners",
+        "description": "Active supply-scan operators the custodian may hand the paper to.",
+        "operationId": "scanners_api_custodian_scanners_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Scanners Api Custodian Scanners Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/custodian/cases": {
+      "get": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Cases",
+        "operationId": "cases_api_custodian_cases_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Cases Api Custodian Cases Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/custodian/cases/{case_id}": {
+      "get": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Case Detail",
+        "operationId": "case_detail_api_custodian_cases__case_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Case Detail Api Custodian Cases  Case Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/custodian/cases/{case_id}/retrieve": {
+      "post": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Retrieve",
+        "operationId": "retrieve_api_custodian_cases__case_id__retrieve_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetrieveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Retrieve Api Custodian Cases  Case Id  Retrieve Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/custodian/work-orders/{work_order_id}/open": {
+      "post": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Open Package",
+        "operationId": "open_package_api_custodian_work_orders__work_order_id__open_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Work Order Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Open Package Api Custodian Work Orders  Work Order Id  Open Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/custodian/work-orders/{work_order_id}/handover": {
+      "post": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Handover",
+        "operationId": "handover_api_custodian_work_orders__work_order_id__handover_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Work Order Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Handover Api Custodian Work Orders  Work Order Id  Handover Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/custodian/work-orders/{work_order_id}/return": {
+      "post": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Receive Return",
+        "operationId": "receive_return_api_custodian_work_orders__work_order_id__return_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Work Order Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Receive Return Api Custodian Work Orders  Work Order Id  Return Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/custodian/work-orders/{work_order_id}/seal": {
+      "post": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Reseal",
+        "operationId": "reseal_api_custodian_work_orders__work_order_id__seal_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Work Order Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResealRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Reseal Api Custodian Work Orders  Work Order Id  Seal Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/custodian/anomalies/{anomaly_id}/resolve": {
+      "post": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Resolve Anomaly",
+        "operationId": "resolve_anomaly_api_custodian_anomalies__anomaly_id__resolve_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "anomaly_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Anomaly Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveAnomalyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Resolve Anomaly Api Custodian Anomalies  Anomaly Id  Resolve Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/custodian/cases/{case_id}/mark-unfound": {
+      "post": {
+        "tags": [
+          "保管员"
+        ],
+        "summary": "Mark Unfound",
+        "operationId": "mark_unfound_api_custodian_cases__case_id__mark_unfound_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkUnfoundRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Mark Unfound Api Custodian Cases  Case Id  Mark Unfound Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scanner/assignments": {
+      "get": {
+        "tags": [
+          "补扫操作员"
+        ],
+        "summary": "Assignments",
+        "operationId": "assignments_api_scanner_assignments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Assignments Api Scanner Assignments Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/scanner/scans": {
+      "post": {
+        "tags": [
+          "补扫操作员"
+        ],
+        "summary": "Upload",
+        "operationId": "upload_api_scanner_scans_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Upload Api Scanner Scans Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/supplement/pending": {
+      "get": {
+        "tags": [
+          "补正复核员"
+        ],
+        "summary": "Pending",
+        "operationId": "pending_api_supplement_pending_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Pending Api Supplement Pending Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/supplement/cases": {
+      "get": {
+        "tags": [
+          "补正复核员"
+        ],
+        "summary": "Cases",
+        "operationId": "cases_api_supplement_cases_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Cases Api Supplement Cases Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/supplement/cases/{case_id}": {
+      "get": {
+        "tags": [
+          "补正复核员"
+        ],
+        "summary": "Case Detail",
+        "operationId": "case_detail_api_supplement_cases__case_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Case Detail Api Supplement Cases  Case Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/supplement/images/{image_id}/confirm": {
+      "post": {
+        "tags": [
+          "补正复核员"
+        ],
+        "summary": "Confirm",
+        "operationId": "confirm_api_supplement_images__image_id__confirm_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Image Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Confirm Api Supplement Images  Image Id  Confirm Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1664,6 +2536,36 @@
           "reason"
         ],
         "title": "CancelTaskRequest"
+      },
+      "ConfirmPageRequest": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "link_outcome": {
+            "type": "string",
+            "title": "Link Outcome"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 5,
+            "title": "Reason"
+          },
+          "page_complete": {
+            "type": "boolean",
+            "title": "Page Complete",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "link_outcome",
+          "reason"
+        ],
+        "title": "ConfirmPageRequest"
       },
       "DispatchRequest": {
         "properties": {
@@ -1743,6 +2645,51 @@
         ],
         "title": "LoginRequest"
       },
+      "MarkUnfoundRequest": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 5,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "title": "MarkUnfoundRequest"
+      },
+      "OpenRequest": {
+        "properties": {
+          "seal_no": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seal No"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          }
+        },
+        "type": "object",
+        "title": "OpenRequest"
+      },
       "PublishRequest": {
         "properties": {
           "explanation": {
@@ -1798,6 +2745,175 @@
         ],
         "title": "QualificationRequest"
       },
+      "RaiseCaseRequest": {
+        "properties": {
+          "missing_page_nos": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Missing Page Nos"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 5,
+            "title": "Reason"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "default": "TARGETED"
+          }
+        },
+        "type": "object",
+        "required": [
+          "missing_page_nos",
+          "reason"
+        ],
+        "title": "RaiseCaseRequest"
+      },
+      "ResealRequest": {
+        "properties": {
+          "new_seal_no": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "New Seal No"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          }
+        },
+        "type": "object",
+        "required": [
+          "new_seal_no"
+        ],
+        "title": "ResealRequest"
+      },
+      "ResolveAnomalyRequest": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "title": "ResolveAnomalyRequest"
+      },
+      "RetrieveRequest": {
+        "properties": {
+          "retrieved_barcode": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Retrieved Barcode"
+          },
+          "retrieved_volume_no": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Retrieved Volume No"
+          },
+          "retrieved_seal_no": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieved Seal No"
+          },
+          "retrieved_page_count": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Retrieved Page Count"
+          },
+          "scanner_user_id": {
+            "type": "integer",
+            "title": "Scanner User Id"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          }
+        },
+        "type": "object",
+        "required": [
+          "retrieved_barcode",
+          "retrieved_volume_no",
+          "retrieved_page_count",
+          "scanner_user_id"
+        ],
+        "title": "RetrieveRequest"
+      },
+      "ReturnRequest": {
+        "properties": {
+          "returned_page_count": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Returned Page Count"
+          },
+          "returned_seal_no": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returned Seal No"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          }
+        },
+        "type": "object",
+        "required": [
+          "returned_page_count"
+        ],
+        "title": "ReturnRequest"
+      },
       "RevokeQualificationRequest": {
         "properties": {
           "reason": {
@@ -1812,6 +2928,65 @@
           "reason"
         ],
         "title": "RevokeQualificationRequest"
+      },
+      "ScanUploadRequest": {
+        "properties": {
+          "package_id": {
+            "type": "integer",
+            "title": "Package Id"
+          },
+          "physical_page_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Physical Page No"
+          },
+          "scan_image_ref": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Scan Image Ref"
+          },
+          "scan_barcode": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Scan Barcode"
+          },
+          "scan_volume_no": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Scan Volume No"
+          },
+          "content_excerpt": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Content Excerpt"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "package_id",
+          "physical_page_no",
+          "scan_image_ref",
+          "scan_barcode",
+          "scan_volume_no",
+          "content_excerpt"
+        ],
+        "title": "ScanUploadRequest"
       },
       "ScoreItemInput": {
         "properties": {
@@ -1909,11 +3084,5 @@
         "scheme": "bearer"
       }
     }
-  },
-  "servers": [
-    {
-      "url": "/",
-      "description": "本服务"
-    }
-  ]
+  }
 }

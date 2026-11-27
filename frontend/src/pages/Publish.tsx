@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, errMessage } from '../api'
-import { AppShell, Badge, Card, Loading, PageHead, PointBadge, useApiData } from '../components'
+import { AppShell, Badge, Card, Loading, MaterialBadge, PageHead, PointBadge, useApiData } from '../components'
 import { useToast } from '../ui'
 import type { PointState, Preview, PublicationOverviewRow } from '../types'
 
@@ -192,6 +192,7 @@ function PreviewBreakdown({ points, exact, published, roundingNote }: { points: 
             <th>评分点</th>
             <th>来源</th>
             <th>状态</th>
+            <th>材料依据</th>
             <th className="num">精确得分</th>
             <th className="num">双评均值 / 裁定前均值</th>
           </tr>
@@ -202,6 +203,7 @@ function PreviewBreakdown({ points, exact, published, roundingNote }: { points: 
               <td>{p.point_key} · {p.title}</td>
               <td className="small muted">{p.source === 'ADJUDICATION' ? '第三人裁定' : '双评均值'}</td>
               <td><PointBadge status={p.status} /></td>
+              <td><MaterialBadge materialStatus={p.material_status} missingPages={p.missing_pages} unconfirmedPages={p.unconfirmed_pages} /></td>
               <td className="num mono">{p.effective_score ?? '—'}</td>
               <td className="num mono">{p.mean_exact ?? '—'}</td>
             </tr>

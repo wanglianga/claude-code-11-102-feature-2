@@ -14,10 +14,12 @@ from ..constants import (
     DISPUTE_OPEN,
     DISPUTE_STALE,
     DISPUTE_SUPERSEDED,
+    MATERIAL_COMPLETE,
     POINT_ADJUDICATED,
     POINT_DISPUTE_ASSIGNED,
     POINT_DISPUTE_OPEN,
     POINT_INCOMPLETE,
+    POINT_MATERIAL_BLOCKED,
     POINT_MEAN_RESOLVED,
     POINT_NO_TASK,
     POINT_ONE_SUBMISSION,
@@ -44,6 +46,7 @@ from .common import (
     point_keys_of,
     rubric_points,
 )
+from .material import point_material_status
 
 RESOLVED_STATUSES = (POINT_MEAN_RESOLVED, POINT_ADJUDICATED)
 ZERO = Decimal("0")
@@ -133,6 +136,24 @@ def recompute_point(db: Session, script: Script, point_key: str) -> dict:
     plan_id = plan.id if plan else None
     rows = valid_submissions(db, script.id, point_key, plan_id)
     disputes = _active_disputes(db, script.id, point_key)
+
+    # Material basis first: a point whose cited pages are missing / unconfirmed
+    # cannot be scored at all.  This OVERRIDES any historical submission so a
+    # missing page is never silently averaged or treated as a blank answer.
+    mat = point_material_status(db, script.id, point_key)
+    if mat["material_status"] != MATERIAL_COMPLETE:
+        _supersede(db, disputes, adjudicated_becomes=DISPUTE_SUPERSEDED)
+        _record_resolution(
+            db, script_id=script.id, point_key=point_key, status=POINT_MATERIAL_BLOCKED
+        )
+        return {
+            "point_key": point_key,
+            "status": POINT_MATERIAL_BLOCKED,
+            "resolved": False,
+            "block_reason": mat["block_reason"],
+            "missing_pages": mat["missing_pages"],
+            "unconfirmed_pages": mat["unconfirmed_pages"],
+        }
 
     if not rows:
         _supersede(db, disputes, adjudicated_becomes=DISPUTE_SUPERSEDED)
@@ -228,6 +249,12 @@ def point_status(db: Session, script: Script) -> list[dict]:
     out = []
     for p in rubric_points(script):
         res = point_resolution(db, script.id, p.point_key)
+        mat = point_material_status(db, script.id, p.point_key)
+        status = res.status if res else POINT_NO_TASK
+        # Material blocking is authoritative for evaluability even before any
+        # submission has triggered a recompute.
+        if mat["material_status"] != MATERIAL_COMPLETE:
+            status = POINT_MATERIAL_BLOCKED
         out.append(
             {
                 "point_key": p.point_key,
@@ -236,11 +263,17 @@ def point_status(db: Session, script: Script) -> list[dict]:
                 "max_score": f"{to_decimal(p.max_score):.2f}",
                 "step": f"{to_decimal(p.step):.2f}",
                 "estimated_minutes": p.estimated_minutes,
-                "status": res.status if res else POINT_NO_TASK,
+                "status": status,
                 "source": res.source if res else None,
                 "mean_exact": f"{res.mean_exact:.4f}" if res and res.mean_exact is not None else None,
                 "effective_score": f"{res.effective_score:.4f}" if res and res.effective_score is not None else None,
                 "dispute_id": res.dispute_id if res else None,
+                "material_status": mat["material_status"],
+                "block_reason": mat["block_reason"],
+                "page_refs": mat["page_refs"],
+                "missing_pages": mat["missing_pages"],
+                "unconfirmed_pages": mat["unconfirmed_pages"],
+                "material_revision": mat["material_revision"],
             }
         )
     return out

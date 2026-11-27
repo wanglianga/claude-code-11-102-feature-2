@@ -23,11 +23,16 @@ from sqlalchemy.orm import Session
 from .models import (
     CandidateIdentityMap,
     CandidateProfile,
+    PackagePage,
+    PageImage,
     Person,
+    PointMaterial,
+    PointPageRange,
     ReviewerQualification,
     Rubric,
     RubricPoint,
     Script,
+    ScriptPackage,
     Subject,
     User,
 )
@@ -99,6 +104,9 @@ STAFF = [
     ("expert.wu", "裁定专家 吴", "ADJUDICATOR", "吴专家", ["ADJUDICATE"]),
     ("expert.qian", "裁定专家 钱", "ADJUDICATOR", "钱专家", ["ADJUDICATE"]),
     ("publisher.sun", "发布复核员 孙", "PUBLICATION_REVIEWER", "孙复核", ["RELEASE"]),
+    ("custodian.he", "保管员 何", "CUSTODIAN", "何保管", ["CUSTODY"]),
+    ("scanner.tang", "补扫操作员 唐", "SCANNER", "唐补扫", ["SCAN"]),
+    ("suppreview.mo", "补正复核员 莫", "SUPPLEMENT_REVIEWER", "莫复核", ["SUPPLEMENT"]),
 ]
 
 CANDIDATES = [
@@ -106,6 +114,7 @@ CANDIDATES = [
     ("candidate.half", "考生 半分", "C-2026-0002", "考生半分"),
     ("candidate.edge", "考生 边缘", "C-2026-0003", "考生边缘"),
     ("candidate.three", "考生 三点", "C-2026-0004", "考生三点"),
+    ("candidate.page", "考生 缺页", "C-2026-0005", "考生缺页"),
 ]
 
 SAMPLE_ANSWER = (
@@ -163,6 +172,61 @@ DEMO_SCRIPTS = [
             "P2": "案例典型，表达准确，逻辑基本连贯。",
         },
         "candidate": "candidate.three",
+        # A fully-scanned 3-page bundle: used to demo a FULL-package re-scan that
+        # finds new content on page 1 (affecting P1's already-published score).
+        "package": {
+            "barcode": "PKG-2026-0004",
+            "volume_no": "VOL-A-2026-004",
+            "seal_no": "SEAL-0004-01",
+            "page_count": 3,
+            "missing_pages": [],
+            "point_ranges": {"P1": (1, 1, False), "P2": (2, 3, True)},
+        },
+    },
+    {
+        # Sample for the missing-page supplement feature: a 4-page bundle whose
+        # physical page 2 was never scanned.  P1 cites only page 1 (scorable);
+        # P2 spans pages 2..3 (blocked until page 2 is supplemented).
+        "script_code": "S-2026-005",
+        "subject": "SUB-ESSAY",
+        "rubric": "RB-ESSAY-2P",
+        "answer": "题目：论“规则与例外”。\n\n第1页：开篇提出规则刚性执行与合理例外的张力。"
+        "第2页（缺扫）：以交通、医疗两类案例论证例外的边界必须可复核。"
+        "第3页：继续展开教育场景中的例外，并引述复核机制。第4页：收束并提出“可解释的例外”标准。",
+        "excerpts": {
+            "P1": "（第1页）开篇提出规则刚性执行与合理例外的张力，中心论点明确。",
+            "P2": "（第2、3页跨页）第2页举交通、医疗案例论证例外边界；第3页续论教育场景与复核机制，跨页论证连续。",
+        },
+        "candidate": "candidate.page",
+        "package": {
+            "barcode": "PKG-2026-0005",
+            "volume_no": "VOL-A-2026-005",
+            "seal_no": "SEAL-0005-01",
+            "page_count": 4,
+            "missing_pages": [2],
+            "point_ranges": {"P1": (1, 1, False), "P2": (2, 3, True)},
+        },
+    },
+    {
+        # Same exam-stock barcode as S-2026-005 but a different volume — proves
+        # that barcode equality alone must never be used to overwrite a bundle.
+        "script_code": "S-2026-006",
+        "subject": "SUB-ESSAY",
+        "rubric": "RB-ESSAY-2P",
+        "answer": "题目：论“规则与例外”（同批次第二卷本）。\n\n与 S-2026-005 共用批次条码，卷本不同。",
+        "excerpts": {
+            "P1": "同条码另一卷本的第1页：论点与结构。",
+            "P2": "同条码另一卷本的第2、3页：证据与表达。",
+        },
+        "candidate": "candidate.three",
+        "package": {
+            "barcode": "PKG-2026-0005",
+            "volume_no": "VOL-B-2026-006",
+            "seal_no": "SEAL-0006-01",
+            "page_count": 3,
+            "missing_pages": [],
+            "point_ranges": {"P1": (1, 1, False), "P2": (2, 3, True)},
+        },
     },
 ]
 
@@ -236,6 +300,69 @@ def _user(db: Session, username: str, display: str, role: str, person_name: str,
     return user
 
 
+def _package(db: Session, script: Script, spec: dict) -> None:
+    """Create the physical bundle, its pages, initial scans and point ranges.
+
+    Pages listed in ``missing_pages`` simply have no image and status MISSING —
+    they are NOT scanned as blank.  Point page ranges declare which physical
+    pages each review point cites.
+    """
+    existing = db.execute(
+        select(ScriptPackage).where(ScriptPackage.script_id == script.id)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return
+    pkg = ScriptPackage(
+        script_id=script.id,
+        barcode=spec["barcode"],
+        volume_no=spec["volume_no"],
+        current_seal_no=spec.get("seal_no"),
+    )
+    db.add(pkg)
+    db.flush()
+    missing = set(spec.get("missing_pages") or [])
+    for no in range(1, spec["page_count"] + 1):
+        page = PackagePage(package_id=pkg.id, physical_page_no=no, status="MISSING")
+        db.add(page)
+        db.flush()
+        if no in missing:
+            continue
+        excerpt = f"{script.script_code} 第{no}页（{script.script_code} 试卷包 {spec['volume_no']} 第{no}/{spec['page_count']}页）"
+        db.add(
+            PageImage(
+                page_id=page.id,
+                scan_image_ref=f"scan://{spec['volume_no']}/p{no}.png",
+                scan_barcode=spec["barcode"],
+                volume_no=spec["volume_no"],
+                content_hash=f"seed-{script.script_code}-p{no}",
+                content_excerpt=excerpt,
+                status="ACCEPTED",
+                sequence_no=no,
+            )
+        )
+        page.status = "PRESENT"
+    for key, (start, end, continuity) in (spec.get("point_ranges") or {}).items():
+        db.add(
+            PointPageRange(
+                package_id=pkg.id,
+                point_key=key,
+                start_page=start,
+                end_page=end,
+                requires_continuity=continuity,
+            )
+        )
+        db.add(
+            PointMaterial(
+                package_id=pkg.id,
+                point_key=key,
+                excerpt=(script.answer_excerpts or {}).get(key) or script.answer_text,
+                page_refs=list(range(start, end + 1)),
+                revision=0,
+            )
+        )
+    db.flush()
+
+
 def seed(db: Session) -> dict:
     already = db.execute(select(User).where(User.username == "dispatch.li")).scalar_one_or_none()
     if already is not None:
@@ -293,6 +420,8 @@ def seed(db: Session) -> dict:
             db.add(
                 CandidateIdentityMap(script_id=script.id, candidate_user_id=candidate_users[spec["candidate"]].id)
             )
+        if spec.get("package"):
+            _package(db, script, spec["package"])
 
     # Qualifications: the four reviewers are qualified for both points of the
     # two-point rubric and both points of the half-step rubric; experts hold

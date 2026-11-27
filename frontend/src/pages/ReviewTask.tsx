@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, errMessage } from '../api'
-import { AppShell, Card, Loading, PageHead, useApiData } from '../components'
+import { AppShell, Badge, Card, Loading, MaterialBadge, PageHead, useApiData } from '../components'
 import { useToast } from '../ui'
-import type { TaskView } from '../types'
+import type { TaskMaterialView, TaskView } from '../types'
 
 interface DraftRow {
   point_key: string
@@ -47,7 +47,6 @@ export function ReviewTaskPage() {
 
   const submitted = data.submitted
   const readOnly = submitted || data.status === 'SUBMITTED' || data.status === 'CANCELLED'
-
   function updateRow(pointKey: string, patch: Partial<DraftRow>) {
     setRows(
       effectiveRows.map((row) => (row.point_key === pointKey ? { ...row, ...patch } : row)),
@@ -95,11 +94,16 @@ export function ReviewTaskPage() {
       {data.status === 'CANCELLED' && (
         <div className="alert danger">该任务已取消，不能再提交评分；请联系派发员重新分配。</div>
       )}
+      {data.is_rereview && (
+        <div className="alert info">这是一份补正后新建的重评任务：原任务因新内容影响评分点已取消，请基于当前材料重新评分。</div>
+      )}
+      <MaterialBanner taskId={data.task_id} />
       <Card title="评分细则与匿名作答" hint="只展示本任务范围内的评分点与作答片段">
         <div className="stack">
           {data.items.map((item) => {
             const peer = data.peer_visibility.find((p) => p.point_key === item.point_key)
             const draft = effectiveRows.find((r) => r.point_key === item.point_key)
+            const blocked = item.material_status === 'BLOCKED'
             return (
               <div key={item.point_key} className="score-item">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -110,15 +114,26 @@ export function ReviewTaskPage() {
                     满分 {item.max_score} · 步长 {item.step}
                   </div>
                 </div>
+                <div className="row" style={{ gap: 8, marginBottom: 6 }}>
+                  <MaterialBadge materialStatus={item.material_status} missingPages={item.missing_pages} unconfirmedPages={item.unconfirmed_pages} />
+                  {item.page_refs && item.page_refs.length > 0 && (
+                    <span className="small muted">评分依据页：第 {item.page_refs.join('、')} 页</span>
+                  )}
+                </div>
                 <div className="criteria">{item.criteria}</div>
                 <div className="answer" style={{ maxHeight: 180 }}>{item.excerpt}</div>
+                {blocked && (
+                  <div className="alert warn" style={{ marginTop: 8 }}>
+                    该评分点引用的页面缺页或补扫未确认，暂不可评分。缺页不会被当作空白答案计分；请发起补正。
+                  </div>
+                )}
                 <div className="inputs" style={{ marginTop: 12 }}>
                   <div className="field">
                     <label>分数</label>
                     <div className="stepper">
                       <button
                         className="btn small"
-                        disabled={readOnly}
+                        disabled={readOnly || blocked}
                         onClick={() => {
                           if (!draft) return
                           const step = Number(item.step)
@@ -132,14 +147,14 @@ export function ReviewTaskPage() {
                       <input
                         className="input"
                         aria-label={`${item.point_key} 分数`}
-                        disabled={readOnly}
+                        disabled={readOnly || blocked}
                         value={draft?.score ?? ''}
                         placeholder="0"
                         onChange={(e) => updateRow(item.point_key, { score: e.target.value })}
                       />
                       <button
                         className="btn small"
-                        disabled={readOnly}
+                        disabled={readOnly || blocked}
                         onClick={() => {
                           if (!draft) return
                           const step = Number(item.step)
@@ -157,7 +172,7 @@ export function ReviewTaskPage() {
                     <label>评阅意见</label>
                     <textarea
                       className="textarea"
-                      disabled={readOnly}
+                      disabled={readOnly || blocked}
                       value={draft?.comment ?? ''}
                       onChange={(e) => updateRow(item.point_key, { comment: e.target.value })}
                       placeholder="写明本点判断依据（提交后仍可保留供复核）"
@@ -226,3 +241,99 @@ export function ReviewTaskPage() {
     </AppShell>
   )
 }
+
+function MaterialBanner({ taskId }: { taskId: number }) {
+  const { data, reload } = useApiData<TaskMaterialView>(`/api/reviewer/tasks/${taskId}/material`)
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const [pages, setPages] = useState('')
+  const [reason, setReason] = useState('')
+  const [scope, setScope] = useState('TARGETED')
+
+  if (!data) return null
+  const blocked = data.points.filter((p) => p.material_status === 'BLOCKED')
+  if (blocked.length === 0 && data.open_cases.length === 0) return null
+
+  const suggested = Array.from(new Set(blocked.flatMap((p) => p.missing_pages))).join(',')
+
+  async function raise() {
+    setBusy(true)
+    try {
+      const pageNos = pages
+        .split(/[,\s，、]+/)
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0)
+      await api.post(`/api/reviewer/tasks/${taskId}/supplement-cases`, {
+        missing_page_nos: pageNos,
+        reason,
+        scope,
+      })
+      toast.push('ok', '已发起缺页补正，等待保管员调阅纸卷')
+      setPages('')
+      setReason('')
+      reload()
+    } catch (err) {
+      toast.push('error', errMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card
+      title="评分材料与缺页补正"
+      hint={blocked.length > 0 ? '存在不可评的评分点（缺页不得当作空白答案）' : '补正进行中'}
+    >
+      {blocked.length > 0 && (
+        <div className="stack" style={{ marginBottom: 12 }}>
+          {blocked.map((p) => (
+            <div key={p.point_key} className="alert warn">
+              <div>
+                <b>{p.point_key}</b> 引用页 第 {p.page_refs.join('、') || '—'} 页 ·
+                {p.missing_pages.length > 0 ? ` 缺页 第 ${p.missing_pages.join('、')} 页` : ''}
+                {p.unconfirmed_pages.length > 0 ? ` 补扫待复核 第 ${p.unconfirmed_pages.join('、')} 页` : ''}
+                {p.requires_continuity ? ' · 跨页评分点需核对连续性' : ''}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {data.open_cases.length > 0 && (
+        <div className="alert info" style={{ marginBottom: 12 }}>
+          已发起补正：
+          {data.open_cases.map((c) => (
+            <Badge key={c.case_id} tone="amber" >#{c.case_id} · {c.scope === 'FULL' ? '整包' : '定点'} · {c.status}</Badge>
+          ))}
+        </div>
+      )}
+
+      {blocked.some((p) => p.missing_pages.length > 0) && (
+        <>
+          <div className="small muted" style={{ marginBottom: 6 }}>
+            发起补正：填写缺失物理页码（可参考建议值），说明缺页情形。整包补扫会核对全部页的装订与遗漏，定点补扫仅补缺页但须证明跨页连续。
+          </div>
+          <div className="grid3">
+            <div className="field">
+              <label>缺失物理页码</label>
+              <input className="input" value={pages} onChange={(e) => setPages(e.target.value)} placeholder={suggested || '如 2'} />
+            </div>
+            <div className="field">
+              <label>补正范围</label>
+              <select className="select" value={scope} onChange={(e) => setScope(e.target.value)}>
+                <option value="TARGETED">定点补扫（仅缺页）</option>
+                <option value="FULL">整包补扫（全部页复核）</option>
+              </select>
+            </div>
+          </div>
+          <div className="field">
+            <label>缺页说明</label>
+            <textarea className="textarea" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="如：第2页漏扫，第1/3/4页已确认，物理包页码与交接链完备" />
+          </div>
+          <button className="btn primary" disabled={busy || !reason} onClick={raise}>发起缺页补正</button>
+        </>
+      )}
+    </Card>
+  )
+}
+
